@@ -1,0 +1,19 @@
+ADIYAMAN NEWS AUTOPOST — v1.0 (TEST)
+
+1. ZIP dosyasını çıkartın. GitHub'da adiyamannews02/autopost deposunu açın.
+2. Add file > Upload files: bot.py, config.json, requirements.txt, assets klasörünü yükleyin.
+   assets/logo.png yolunun korunduğuna dikkat edin. KURULUM.txt isteğe bağlıdır.
+3. Commit changes ile kaydedin.
+4. Add file > Create new file: dosya adı .github/workflows/autopost.yml
+   ZIP'teki aynı dosyanın içeriğini eksiksiz yapıştırın; Commit changes ile kaydedin.
+   Gizli .github klasörü dosya gezgininde görünmeyebilir.
+5. Actions > AutoPost - Haber Onizleme > Run workflow > Run workflow.
+6. Çalışma bittiğinde görev detayındaki Artifacts > haber-onizlemeleri dosyasını indirin.
+   rapor.json başlık, bağlantı, orijinal fotoğraf adresi ve hata bilgilerini içerir.
+
+Bu sürüm yalnızca elle tetiklenen önizlemedir. RSS listesinin ilk 3 geçerli haberini işler,
+1080x1080 ve 1080x1350 JPEG üretir. Eski haberler test görseli olarak işlenebilir;
+hiçbir sosyal medya hesabına gönderi yapılmaz. Otomatik zamanlama, kalıcı paylaşım
+geçmişi ve platform API'leri sonraki sürümdedir. RSS erişimi GitHub üzerinde test edilmelidir.
+Logo, kullanıcının örnek görselinden alınmış geçici kırpımdır; yüksek çözünürlüklü
+orijinal logo sonradan assets/logo.png yerine konabilir.
