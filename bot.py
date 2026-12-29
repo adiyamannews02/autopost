@@ -11,12 +11,12 @@ from urllib.parse import urljoin, urlsplit
 import requests
 from bs4 import BeautifulSoup
 from defusedxml import ElementTree as ET
-from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 ROOT = Path(__file__).resolve().parent
 LOG = logging.getLogger('autopost')
 SESSION = requests.Session()
-SESSION.headers['User-Agent'] = 'AdiyamanNews-AutoPost/1.2 (RSS preview)'
+SESSION.headers['User-Agent'] = 'AdiyamanNews-AutoPost/1.3 (RSS preview)'
 Image.MAX_IMAGE_PIXELS = 40_000_000
 
 
@@ -148,16 +148,12 @@ def wrap(text, f, width):
     return lines
 
 
-def place_photo_no_crop(canvas, photo, width, height):
-    """Keep the whole original photo centered and preserve its aspect ratio."""
+def place_photo_center_crop(canvas, photo, width, height):
+    """Fill the entire photo area, preserve aspect ratio, crop from the center."""
     photo = ImageOps.exif_transpose(photo).convert('RGB')
-    # Only the decorative background is cropped, never the foreground photo.
-    bg = ImageOps.fit(photo, (width, height), method=Image.Resampling.LANCZOS,
-                      centering=(.5, .5)).filter(ImageFilter.GaussianBlur(30))
-    bg = Image.blend(bg, Image.new('RGB', (width, height), (15, 15, 15)), .30)
-    canvas.paste(bg, (0, 0))
-    fg = ImageOps.contain(photo, (width, height), Image.Resampling.LANCZOS)
-    canvas.paste(fg, ((width-fg.width)//2, (height-fg.height)//2))
+    fitted = ImageOps.fit(photo, (width, height), method=Image.Resampling.LANCZOS,
+                          centering=(.5, .5))
+    canvas.paste(fitted, (0, 0))
 
 
 def render(photo, title, height, dest, highlight=True):
@@ -166,7 +162,7 @@ def render(photo, title, height, dest, highlight=True):
     band = round(height * .20)
     split = height - band
     im = Image.new('RGB', (w, height))
-    place_photo_no_crop(im, photo, w, split)
+    place_photo_center_crop(im, photo, w, split)
     draw = ImageDraw.Draw(im)
     for y in range(split, height):
         t = (y-split)/max(1, band-1)
