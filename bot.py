@@ -11,12 +11,12 @@ from urllib.parse import urljoin, urlsplit
 import requests
 from bs4 import BeautifulSoup
 from defusedxml import ElementTree as ET
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter
 
 ROOT = Path(__file__).resolve().parent
 LOG = logging.getLogger('autopost')
 SESSION = requests.Session()
-SESSION.headers['User-Agent'] = 'AdiyamanNews-AutoPost/1.0 (RSS preview)'
+SESSION.headers['User-Agent'] = 'AdiyamanNews-AutoPost/1.2 (RSS preview)'
 Image.MAX_IMAGE_PIXELS = 40_000_000
 
 
@@ -113,7 +113,13 @@ def upper_tr(text):
     return text.translate(str.maketrans({'i': 'İ', 'ı': 'I'})).upper()
 
 
+GOTHAM_FONT = ROOT / 'assets' / 'GothamNarrow-Ultra.otf'
+
+
 def font(size):
+    if GOTHAM_FONT.is_file():
+        # Use the exact requested font; fail clearly if the file is invalid.
+        return ImageFont.truetype(str(GOTHAM_FONT), size)
     for path in ('/usr/share/fonts/truetype/liberation/LiberationSansNarrow-Bold.ttf',
                  '/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf',
                  '/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf',
@@ -142,47 +148,73 @@ def wrap(text, f, width):
     return lines
 
 
+def place_photo_no_crop(canvas, photo, width, height):
+    """Keep the whole original photo centered and preserve its aspect ratio."""
+    photo = ImageOps.exif_transpose(photo).convert('RGB')
+    # Only the decorative background is cropped, never the foreground photo.
+    bg = ImageOps.fit(photo, (width, height), method=Image.Resampling.LANCZOS,
+                      centering=(.5, .5)).filter(ImageFilter.GaussianBlur(30))
+    bg = Image.blend(bg, Image.new('RGB', (width, height), (15, 15, 15)), .30)
+    canvas.paste(bg, (0, 0))
+    fg = ImageOps.contain(photo, (width, height), Image.Resampling.LANCZOS)
+    canvas.paste(fg, ((width-fg.width)//2, (height-fg.height)//2))
+
+
 def render(photo, title, height, dest, highlight=True):
+    """Compact television-style lower-third; preserve the original headline."""
     w = 1080
-    split = int(height * .53)
+    band = round(height * .20)
+    split = height - band
     im = Image.new('RGB', (w, height))
-    im.paste(ImageOps.fit(photo, (w, split), method=Image.Resampling.LANCZOS, centering=(.5, .42)), (0, 0))
+    place_photo_no_crop(im, photo, w, split)
     draw = ImageDraw.Draw(im)
     for y in range(split, height):
-        t = (y-split)/max(1,height-split)
-        draw.line((0,y,w,y), fill=(int(104-53*t), int(7-4*t), int(11-5*t)))
-    draw.polygon([(810,split),(900,split),(1080,split+270),(1080,height),(1015,height),(1050,split+300)], fill=(118,8,13))
-    draw.polygon([(925,split),(980,split),(1080,split+140),(1080,split+255)], fill=(165,13,20))
-    for i in range(8,0,-1):
-        draw.line((0,split+i,w,split+i), fill=(max(100,255-i*16),max(9,100-i*10),max(12,100-i*10)))
-    draw.line((0,split,w,split), fill=(255,199,199), width=3)
-    draw.polygon([(0,split-23),(338,split-23),(295,split+52),(0,split+52)], fill='white')
+        t = (y-split)/max(1, band-1)
+        draw.line((0, y, w, y), fill=(int(132-66*t), int(10-5*t), int(18-8*t)))
+    draw.polygon([(930, split), (975, split), (1080, split+145),
+                  (1080, height), (1035, height)], fill=(150, 13, 22))
+    draw.line((0, split, w, split), fill=(255, 82, 90), width=4)
+    draw.rectangle((0, split+4, 10, height-1), fill=(227, 25, 38))
+
+    # Logo and all text stay inside the lower-third, never cover the photo.
+    draw.polygon([(0, split+4), (250, split+4), (226, split+46),
+                  (0, split+46)], fill='white')
     with Image.open(ROOT/'assets/logo.png') as logo:
-        logo = ImageOps.contain(logo.convert('RGB'), (270,58), Image.Resampling.LANCZOS)
-        im.paste(logo, (22,split-14))
-    left, top, width, bottom = 48, split+76, 984, height-66
+        logo = ImageOps.contain(logo.convert('RGBA'), (205, 34), Image.Resampling.LANCZOS)
+        im.paste(logo, (14, split+4+(42-logo.height)//2), logo)
+
+    left, top, width, bottom = 36, split+54, 1008, height-39
     headline = upper_tr(' '.join(title.split()))
-    for size in range(120,25,-2):
-        f = font(size)
-        lines = wrap(headline, f, width)
-        if not lines:
-            continue
-        boxes = [f.getbbox(line) for line in lines]
-        gap = max(8, round(size*.13))
-        needed = sum(b[3]-b[1] for b in boxes) + gap*(len(lines)-1)
-        if needed <= bottom-top:
+    if not headline:
+        raise ValueError('Başlık boş')
+    # Prefer at most two lines. Long headlines may use three or more
+    # without truncation; never overflow the reserved lower-third area.
+    chosen = None
+    for max_lines, min_size in ((2, 34), (3, 26), (6, 16)):
+        for size in range(58, min_size-1, -1):
+            f = font(size)
+            lines = wrap(headline, f, width)
+            if not lines or len(lines) > max_lines:
+                continue
+            boxes = [f.getbbox(line) for line in lines]
+            gap = max(5, round(size*.12))
+            needed = sum(b[3]-b[1] for b in boxes) + gap*(len(lines)-1)
+            if needed <= bottom-top:
+                chosen = (f, lines, boxes, gap, needed)
+                break
+        if chosen:
             break
-    else:
-        raise ValueError('Başlık taşmadan yerleştirilemedi; manuel düzenleme gerekli')
+    if not chosen:
+        raise ValueError('Başlık KJ bandına sığmadı; manuel düzenleme gerekli')
+    f, lines, boxes, gap, needed = chosen
     y = top+(bottom-top-needed)//2
-    for index,(line,bbox) in enumerate(zip(lines,boxes)):
-        color = (255,68,69) if highlight and len(lines)>1 and index==len(lines)-1 else (255,255,255)
-        draw.text((left-bbox[0],y-bbox[1]),line,font=f,fill=color)
+    for index, (line, bbox) in enumerate(zip(lines, boxes)):
+        color = (255, 210, 210) if highlight and len(lines)>1 and index==len(lines)-1 else (255,255,255)
+        draw.text((left-bbox[0], y-bbox[1]), line, font=f, fill=color)
         y += bbox[3]-bbox[1]+gap
-    footer = 'adiyamannews.com'
-    ff = font(30)
-    draw.line((48,height-38, w-ff.getlength(footer)-70,height-38),fill=(220,175,175),width=2)
-    draw.text((w-48,height-21),footer,font=ff,anchor='rs',fill='white')
+    ff = font(23)
+    draw.text((w-36, height-12), 'adiyamannews.com', font=ff,
+              anchor='rs', fill=(255, 230, 230))
     dest.parent.mkdir(parents=True, exist_ok=True)
     im.save(dest, quality=93, optimize=True)
 
@@ -195,6 +227,10 @@ def main():
     count = args.count if args.count is not None else cfg['preview_count']
     if not 1 <= count <= 10:
         ap.error('count 1-10 olmalı')
+    if GOTHAM_FONT.is_file():
+        LOG.info('Başlık fontu: %s', GOTHAM_FONT.name)
+    else:
+        LOG.warning('GothamNarrow-Ultra.otf bulunamadı; yedek font kullanılacak.')
     output = ROOT/'output'
     output.mkdir(exist_ok=True)
     items = read_feed(fetch(cfg['rss_url'], 8_000_000), cfg['rss_url'])
